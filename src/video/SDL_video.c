@@ -2406,6 +2406,7 @@ SDL_CreateWindowFramebuffer(SDL_Window * window)
     }
 
     if (_this->CreateWindowFramebuffer(_this, window, &format, &pixels, &pitch) < 0) {
+        SDL_Log("framebuffer: driver CreateWindowFramebuffer failed: %s", SDL_GetError());
         return NULL;
     }
 
@@ -2414,10 +2415,20 @@ SDL_CreateWindowFramebuffer(SDL_Window * window)
     }
 
     if (!SDL_PixelFormatEnumToMasks(format, &bpp, &Rmask, &Gmask, &Bmask, &Amask)) {
+        SDL_Log("framebuffer: no masks for %s", SDL_GetPixelFormatName(format));
         return NULL;
     }
 
-    return SDL_CreateRGBSurfaceFrom(pixels, window->w, window->h, bpp, pitch, Rmask, Gmask, Bmask, Amask);
+    {
+        SDL_Surface *const fb = SDL_CreateRGBSurfaceFrom(pixels, window->w, window->h,
+                                                         bpp, pitch,
+                                                         Rmask, Gmask, Bmask, Amask);
+        if (fb == NULL) {
+            SDL_Log("framebuffer: CreateRGBSurfaceFrom(%dx%d %d bpp pitch %d) failed: %s",
+                    window->w, window->h, bpp, pitch, SDL_GetError());
+        }
+        return fb;
+    }
 }
 
 SDL_Surface *

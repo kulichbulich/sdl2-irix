@@ -64,15 +64,24 @@ X11_CreateWindowFramebuffer(_THIS, SDL_Window * window, Uint32 * format,
     gcv.graphics_exposures = False;
     data->gc = X11_XCreateGC(display, data->xwindow, GCGraphicsExposures, &gcv);
     if (!data->gc) {
+        SDL_Log("x11: framebuffer failed: XCreateGC");
         return SDL_SetError("Couldn't create graphics context");
     }
 
     /* Find out the pixel format and depth */
     if (X11_GetVisualInfoFromVisual(display, data->visual, &vinfo) < 0) {
+        SDL_Log("x11: framebuffer failed: no visual info for visual %p",
+                (void *)data->visual);
         return SDL_SetError("Couldn't get window visual information");
     }
 
     *format = X11_GetPixelFormatFromVisualInfo(display, &vinfo);
+    /* Whatever the outcome, say what the window's visual actually is: every
+       failure below this point is some disagreement between the X visual and
+       what SDL can represent, and the class/depth pair identifies it at once. */
+    SDL_Log("x11: window visual id 0x%lx, class %d, depth %d -> %s",
+            (unsigned long)vinfo.visualid, vinfo.class, vinfo.depth,
+            SDL_GetPixelFormatName(*format));
     if (*format == SDL_PIXELFORMAT_UNKNOWN) {
         return SDL_SetError("Unknown window pixel format");
     }
@@ -117,6 +126,8 @@ X11_CreateWindowFramebuffer(_THIS, SDL_Window * window, Uint32 * format,
                 /* Done! */
                 data->use_mitshm = SDL_TRUE;
                 *pixels = shminfo->shmaddr;
+                SDL_Log("x11: window framebuffer %dx%d, MIT-SHM in use",
+                        window->w, window->h);
                 return 0;
             }
         }
@@ -135,6 +146,16 @@ X11_CreateWindowFramebuffer(_THIS, SDL_Window * window, Uint32 * format,
         SDL_free(*pixels);
         return SDL_SetError("Couldn't create XImage");
     }
+
+    /* Whether MIT-SHM was taken decides whether every presented frame is copied
+       through the X socket (and therefore through the kernel) or read by the
+       server straight out of shared memory. It is worth a great deal on a slow
+       or emulated machine, and there is no way to ask SDL about it from the
+       outside: the shm id is IPC_RMID'd immediately above, so `ipcs -m` shows
+       nothing either way. Hence this one line. */
+    SDL_Log("x11: window framebuffer %dx%d, MIT-SHM NOT in use"
+            " (frames go through the X socket)", window->w, window->h);
+
     return 0;
 }
 

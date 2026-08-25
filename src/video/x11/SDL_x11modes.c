@@ -81,6 +81,38 @@ get_visualinfo(Display * display, int screen, XVisualInfo * vinfo)
     const char *visual_id = SDL_getenv("SDL_VIDEO_X11_VISUALID");
     int depth;
 
+    /* One-time inventory of what this screen actually offers. Which visual SDL
+       ends up on decides the whole rendering path, and when that choice goes
+       wrong it surfaces many layers away as an unrelated-looking error. */
+    {
+        static SDL_bool listed = SDL_FALSE;
+
+        if (!listed) {
+            XVisualInfo template, *vis;
+            int i, n = 0;
+
+            listed = SDL_TRUE;
+            SDL_zero(template);
+            template.screen = screen;
+            vis = X11_XGetVisualInfo(display, VisualScreenMask, &template, &n);
+            SDL_Log("x11: default depth %d, %d visual(s) on screen %d:",
+                    DefaultDepth(display, screen), n, screen);
+            for (i = 0; i < n; ++i) {
+                SDL_Log("x11:   id 0x%lx class %d depth %d masks %06lx/%06lx/%06lx -> %s",
+                        (unsigned long)vis[i].visualid, vis[i].class, vis[i].depth,
+                        (unsigned long)vis[i].visual->red_mask,
+                        (unsigned long)vis[i].visual->green_mask,
+                        (unsigned long)vis[i].visual->blue_mask,
+                        SDL_GetPixelFormatName(
+                            X11_GetPixelFormatFromVisualInfo(display, &vis[i])));
+            }
+            if (vis) {
+                X11_XFree(vis);
+            }
+        }
+    }
+
+
     /* Look for an exact visual, if requested */
     if (visual_id) {
         XVisualInfo *vi, template;
