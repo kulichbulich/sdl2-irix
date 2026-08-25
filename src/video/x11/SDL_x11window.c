@@ -448,14 +448,14 @@ X11_CreateWindow(_THIS, SDL_Window * window)
     xattr.background_pixmap = None;
     xattr.border_pixel = 0;
 
-    if (visual->class == DirectColor) {
-        XColor *colorcells;
-        int i;
-        int ncolors;
-        int rmax, gmax, bmax;
-        int rmask, gmask, bmask;
-        int rshift, gshift, bshift;
-
+    /* A writable (AllocAll) colormap is needed by both of the visual classes
+       that have one: DirectColor, whose gamma ramp is implemented by rewriting
+       it, and PseudoColor, where it *is* the palette of an indexed window.
+       Upstream only handles DirectColor here, so an INDEX8 window framebuffer --
+       the natural mode on 8-bit hardware such as an SGI Indy -- ended up with a
+       read-only AllocNone colormap that no SDL API could ever fill, leaving the
+       application unable to set its own palette at all. */
+    if (visual->class == DirectColor || visual->class == PseudoColor) {
         xattr.colormap =
             X11_XCreateColormap(display, RootWindow(display, screen),
                             visual, AllocAll);
@@ -464,6 +464,20 @@ X11_CreateWindow(_THIS, SDL_Window * window)
         if (!xattr.colormap) {
             return SDL_SetError("Could not create writable colormap");
         }
+    }
+
+    /* The ramp below is specific to DirectColor's separate per-channel masks and
+       is meaningless for PseudoColor, whose entries are arbitrary RGB triples.
+       A PseudoColor colormap is therefore left uninitialised here: it gets its
+       contents from the window surface's palette, which
+       X11_UpdateWindowFramebuffer pushes out whenever it changes. */
+    if (visual->class == DirectColor) {
+        XColor *colorcells;
+        int i;
+        int ncolors;
+        int rmax, gmax, bmax;
+        int rmask, gmask, bmask;
+        int rshift, gshift, bshift;
 
         /* OK, we got a colormap, now fill it in as best as we can */
         colorcells = SDL_malloc(visual->map_entries * sizeof(XColor));
@@ -521,7 +535,7 @@ X11_CreateWindow(_THIS, SDL_Window * window)
         X11_XStoreColors(display, xattr.colormap, colorcells, ncolors);
 
         SDL_free(colorcells);
-    } else {
+    } else if (visual->class != PseudoColor) {
         xattr.colormap =
             X11_XCreateColormap(display, RootWindow(display, screen),
                             visual, AllocNone);
@@ -1327,7 +1341,12 @@ X11_SetWindowFullscreenViaWM(_THIS, SDL_Window * window, SDL_VideoDisplay * _dis
         X11_SetNetWMState(_this, data->xwindow, flags);
     }
 
-    if (data->visual->class == DirectColor) {
+    /* PseudoColor included: a private indexed colormap has to be installed for
+       the window's own colours to appear, exactly as for DirectColor. When
+       windowed the window manager does this on focus (the colormap is set as a
+       window attribute), so only the fullscreen case needs forcing. */
+    if (data->visual->class == DirectColor ||
+        data->visual->class == PseudoColor) {
         if ( fullscreen ) {
             X11_XInstallColormap(display, data->colormap);
         } else {

@@ -138,6 +138,58 @@ X11_CreateWindowFramebuffer(_THIS, SDL_Window * window, Uint32 * format,
     return 0;
 }
 
+/* Push the window surface's palette into the window's colormap, if it changed
+   since the last present.
+
+   An indexed (INDEX8) window framebuffer carries an SDL_Palette, but SDL has no
+   driver hook that fires when an application calls SDL_SetPaletteColors on it,
+   so without this the colours set by the application would never reach the X
+   server. SDL_Palette::version is bumped on every such call, which makes this a
+   cheap two-integer comparison on the frames where nothing changed -- the common
+   case -- and a 256-entry store only when the palette really moved.
+
+   Safe to call unconditionally: it does nothing unless the surface is indexed,
+   and only PseudoColor windows get here with a writable (AllocAll) colormap,
+   which X11_CreateWindow guarantees. */
+static void
+X11_SyncFramebufferPalette(SDL_WindowData *data, SDL_Window *window)
+{
+    Display *display = data->videodata->display;
+    const SDL_Palette *palette;
+    XColor colorcells[256];
+    int i, ncolors;
+
+    if (data->visual->class != PseudoColor) {
+        return;
+    }
+    if (window->surface == NULL || window->surface->format == NULL) {
+        return;
+    }
+    palette = window->surface->format->palette;
+    if (palette == NULL || palette->colors == NULL) {
+        return;
+    }
+    if (data->colormap_palette_version == palette->version) {
+        return;
+    }
+    data->colormap_palette_version = palette->version;
+
+    ncolors = palette->ncolors;
+    if (ncolors > 256) {
+        ncolors = 256;
+    }
+    for (i = 0; i < ncolors; ++i) {
+        colorcells[i].pixel = i;
+        /* 8-bit channels widened to X's 16-bit ones: 257 == 0xFFFF/0xFF, so
+           0x00 -> 0x0000 and 0xFF -> 0xFFFF exactly. */
+        colorcells[i].red   = (unsigned short)(palette->colors[i].r * 257);
+        colorcells[i].green = (unsigned short)(palette->colors[i].g * 257);
+        colorcells[i].blue  = (unsigned short)(palette->colors[i].b * 257);
+        colorcells[i].flags = DoRed | DoGreen | DoBlue;
+    }
+    X11_XStoreColors(display, data->colormap, colorcells, ncolors);
+}
+
 int
 X11_UpdateWindowFramebuffer(_THIS, SDL_Window * window, const SDL_Rect * rects,
                             int numrects)
@@ -146,6 +198,8 @@ X11_UpdateWindowFramebuffer(_THIS, SDL_Window * window, const SDL_Rect * rects,
     Display *display = data->videodata->display;
     int i;
     int x, y, w ,h;
+
+    X11_SyncFramebufferPalette(data, window);
 #ifndef NO_SHARED_MEMORY
     if (data->use_mitshm) {
         for (i = 0; i < numrects; ++i) {

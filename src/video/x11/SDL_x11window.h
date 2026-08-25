@@ -47,6 +47,11 @@ typedef struct
     Window fswindow;  /* used if we can't have the WM handle fullscreen. */
     Visual *visual;
     Colormap colormap;
+    /* Last SDL_Palette::version pushed into `colormap` by
+       X11_UpdateWindowFramebuffer. Only meaningful for indexed windows; 0 means
+       "nothing pushed yet", and SDL_AllocPalette starts versions at 1, so the
+       first present always syncs. */
+    Uint32 colormap_palette_version;
 #ifndef NO_SHARED_MEMORY
     /* MIT shared memory extension information */
     SDL_bool use_mitshm;
