@@ -57,8 +57,23 @@
 #if HAVE_CLOCK_GETTIME
 #ifdef CLOCK_MONOTONIC_RAW
 #define SDL_MONOTONIC_CLOCK CLOCK_MONOTONIC_RAW
+#elif defined(CLOCK_MONOTONIC)
+#define SDL_MONOTONIC_CLOCK CLOCK_MONOTONIC
 #else
-#define SDL_MONOTONIC_CLOCK CLOCK_SGI_CYCLE
+/* IRIX 6.5 has neither (sys/ptimers.h defines exactly CLOCK_REALTIME,
+   CLOCK_SGI_CYCLE and CLOCK_SGI_FAST). CLOCK_SGI_CYCLE must not be used here:
+   it is the free-running hardware counter, which wraps -- its width is a
+   runtime property, syssgi(SGI_CYCLECNTR_SIZE), and on Indy-class hardware it
+   is small. SDL_GetTicks() subtracts a stored start timespec from the current
+   one, so every wrap makes that difference negative and the Uint32 result jump
+   by an arbitrary amount. Anything pacing itself off SDL_GetTicks() then either
+   spins (deadline permanently in the past) or stalls for a very long time
+   (deadline pushed far into the future) -- both of which look like a hang.
+
+   CLOCK_REALTIME does not wrap. It is settable in principle, but nothing sets
+   the clock on this target during a run, and a rare step is far less harmful
+   than a guaranteed periodic wrap. */
+#define SDL_MONOTONIC_CLOCK CLOCK_REALTIME
 #endif
 #endif
 
