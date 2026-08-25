@@ -88,7 +88,11 @@ SDL_setenv(const char *name, const char *value, int overwrite)
     
     if (getenv(name) != NULL) {
         if (overwrite) {
+#if defined(HAVE_UNSETENV)
             unsetenv(name);
+#endif
+            /* Without unsetenv() the putenv("name=value") below still replaces
+               an existing entry, per POSIX, so skipping this is safe. */
         } else {
             return 0;  /* leave the existing one there. */
         }
