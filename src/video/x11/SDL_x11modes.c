@@ -752,11 +752,22 @@ X11_InitModes(_THIS)
         display_name[0] = '\0';
 
         mode.format = X11_GetPixelFormatFromVisualInfo(data->display, &vinfo);
-        if (SDL_ISPIXELFORMAT_INDEXED(mode.format)) {
-            /* We don't support palettized modes now */
-            SDL_free(displaydata);
-            continue;
-        }
+        /* Upstream dropped the whole screen here with "We don't support
+           palettized modes now". That predates this tree having any palette
+           support at all; with the writable PseudoColor colormap and the
+           surface-palette push in SDL_x11window.c / SDL_x11framebuffer.c, an
+           INDEX8 display mode is now perfectly usable -- the window framebuffer
+           path has handled it since the SDL_PIXELFORMAT_INDEX8 fix above.
+
+           Keeping the rejection is much the worse failure: on a machine whose
+           only visual is indexed -- a stock 8-bit SGI Indy, say -- it discards
+           every screen and SDL_Init fails with "No available displays", which
+           says nothing about the real cause. Anything that genuinely cannot
+           cope with an indexed mode fails later, where the error names it.
+
+           Note that display-mode format and window-surface format are not the
+           same thing; consumers wanting the latter must ask the window surface,
+           not SDL_GetWindowPixelFormat(). */
 #if SDL_VIDEO_DRIVER_X11_XINERAMA
         if (xinerama) {
             mode.w = xinerama[screen].width;
