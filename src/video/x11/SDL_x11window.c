@@ -1357,20 +1357,34 @@ X11_SetWindowFullscreenViaWM(_THIS, SDL_Window * window, SDL_VideoDisplay * _dis
     X11_XFlush(display);
 }
 
-/* This handles fullscreen itself, outside the Window Manager. */
+/* Discard the Map/UnmapNotify this switch causes: SDL turns UnmapNotify into
+   SDL_WINDOWEVENT_HIDDEN, whose handler calls SDL_UpdateFullscreenMode(FALSE)
+   and would undo the fullscreen being established. Non-blocking, so a missing
+   event cannot hang us; ConfigureNotify is left queued, SDL needs the size. */
+static void
+X11_DrainMapEvents(Display *display, Window *xwindow)
+{
+    XEvent ev;
+
+    X11_XSync(display, False);
+
+    while (X11_XCheckIfEvent(display, &ev, &isUnmapNotify, (XPointer)xwindow) ||
+           X11_XCheckIfEvent(display, &ev, &isMapNotify, (XPointer)xwindow)) {
+        /* discard */
+    }
+}
+
+/* Fullscreen without the window manager, for WMs with no _NET_WM_STATE (4Dwm).
+   Upstream reparents the window into an override-redirect cover window; 4Dwm
+   answers by unmapping it, and so does withdraw-then-go-override-redirect. So
+   do not negotiate: undecorate and move/resize. See SDL-CHANGES.md A7. */
 static void
 X11_BeginWindowFullscreenLegacy(_THIS, SDL_Window * window, SDL_VideoDisplay * _display)
 {
     SDL_WindowData *data = (SDL_WindowData *) window->driverdata;
     SDL_DisplayData *displaydata = (SDL_DisplayData *) _display->driverdata;
-    Visual *visual = data->visual;
     Display *display = data->videodata->display;
     const int screen = displaydata->screen;
-    Window root = RootWindow(display, screen);
-    const int def_vis = (visual == DefaultVisual(display, screen));
-    unsigned long xattrmask = 0;
-    XSetWindowAttributes xattr;
-    XEvent ev;
     SDL_Rect rect;
 
     if ( data->fswindow ) {
@@ -1379,58 +1393,28 @@ X11_BeginWindowFullscreenLegacy(_THIS, SDL_Window * window, SDL_VideoDisplay * _
 
     X11_GetDisplayBounds(_this, _display, &rect);
 
-    SDL_zero(xattr);
-    xattr.override_redirect = True;
-    xattrmask |= CWOverrideRedirect;
-    xattr.background_pixel = def_vis ? BlackPixel(display, screen) : 0;
-    xattrmask |= CWBackPixel;
-    xattr.border_pixel = 0;
-    xattrmask |= CWBorderPixel;
-    xattr.colormap = data->colormap;
-    xattrmask |= CWColormap;
+    SetWindowBordered(display, screen, data->xwindow, SDL_FALSE);
 
-    data->fswindow = X11_XCreateWindow(display, root,
-                                   rect.x, rect.y, rect.w, rect.h, 0,
-                                   displaydata->depth, InputOutput,
-                                   visual, xattrmask, &xattr);
+    X11_XMoveWindow(display, data->xwindow, rect.x, rect.y);
+    X11_XResizeWindow(display, data->xwindow, rect.w, rect.h);
 
-    X11_XSelectInput(display, data->fswindow, StructureNotifyMask);
-    X11_XSetWindowBackground(display, data->fswindow, 0);
-    X11_XInstallColormap(display, data->colormap);
-    X11_XClearWindow(display, data->fswindow);
-    X11_XMapRaised(display, data->fswindow);
+    /* Raise, not map: already mapped, so this raises without a state change
+       and therefore without the MapNotify that would restart the switch. */
+    X11_XMapRaised(display, data->xwindow);
 
-    /* Make sure the fswindow is in view by warping mouse to the corner */
-    X11_XUngrabPointer(display, CurrentTime);
-    X11_XWarpPointer(display, None, root, 0, 0, 0, 0, rect.x, rect.y);
-
-    /* Wait to be mapped, filter Unmap event out if it arrives. */
-    X11_XIfEvent(display, &ev, &isMapNotify, (XPointer)&data->fswindow);
-    X11_XCheckIfEvent(display, &ev, &isUnmapNotify, (XPointer)&data->fswindow);
-
-#if SDL_VIDEO_DRIVER_X11_XVIDMODE
-    if ( displaydata->use_vidmode ) {
-        X11_XF86VidModeLockModeSwitch(display, screen, True);
+    /* An indexed display needs its private colormap installed for the window's
+       own colours to appear; windowed, the WM does it on focus. Same as
+       X11_SetWindowFullscreenViaWM(), PseudoColor included -- see A4. */
+    if (data->visual->class == DirectColor ||
+        data->visual->class == PseudoColor) {
+        X11_XInstallColormap(display, data->colormap);
     }
-#endif
 
-    SetWindowBordered(display, displaydata->screen, data->xwindow, SDL_FALSE);
+    X11_DrainMapEvents(display, &data->xwindow);
 
-    /* Center actual window within our cover-the-screen window. */
-    X11_XReparentWindow(display, data->xwindow, data->fswindow,
-                    (rect.w - window->w) / 2, (rect.h - window->h) / 2);
-
-    /* Move the mouse to the upper left to make sure it's on-screen */
-    X11_XWarpPointer(display, None, root, 0, 0, 0, 0, rect.x, rect.y);
-
-    /* Center mouse in the fullscreen window. */
-    rect.x += (rect.w / 2);
-    rect.y += (rect.h / 2);
-    X11_XWarpPointer(display, None, root, 0, 0, 0, 0, rect.x, rect.y);
-
-    /* Wait to be mapped, filter Unmap event out if it arrives. */
-    X11_XIfEvent(display, &ev, &isMapNotify, (XPointer)&data->xwindow);
-    X11_XCheckIfEvent(display, &ev, &isUnmapNotify, (XPointer)&data->xwindow);
+    /* No cover window any more, so this field is just the flag that
+       X11_IsWindowLegacyFullscreen() reads. */
+    data->fswindow = data->xwindow;
 
     SDL_UpdateWindowGrab(window);
 }
@@ -1442,9 +1426,6 @@ X11_EndWindowFullscreenLegacy(_THIS, SDL_Window * window, SDL_VideoDisplay * _di
     SDL_DisplayData *displaydata = (SDL_DisplayData *) _display->driverdata;
     Display *display = data->videodata->display;
     const int screen = displaydata->screen;
-    Window root = RootWindow(display, screen);
-    Window fswindow = data->fswindow;
-    XEvent ev;
 
     if (!data->fswindow) {
         return;  /* already not fullscreen, I hope. */
@@ -1460,23 +1441,22 @@ X11_EndWindowFullscreenLegacy(_THIS, SDL_Window * window, SDL_VideoDisplay * _di
 
     SDL_UpdateWindowGrab(window);
 
-    X11_XReparentWindow(display, data->xwindow, root, window->x, window->y);
+    if (data->visual->class == DirectColor ||
+        data->visual->class == PseudoColor) {
+        X11_XUninstallColormap(display, data->colormap);
+    }
 
-    /* flush these events so they don't confuse normal event handling */
-    X11_XSync(display, False);
-    X11_XCheckIfEvent(display, &ev, &isMapNotify, (XPointer)&data->xwindow);
-    X11_XCheckIfEvent(display, &ev, &isUnmapNotify, (XPointer)&data->xwindow);
-
+    /* Mirror image: decorations back, geometry restored. The caller usually
+       sets the size again straight after, but must not have to. */
     SetWindowBordered(display, screen, data->xwindow,
                       (window->flags & SDL_WINDOW_BORDERLESS) == 0);
 
-    X11_XWithdrawWindow(display, fswindow, screen);
+    X11_XMoveWindow(display, data->xwindow, window->windowed.x, window->windowed.y);
+    X11_XResizeWindow(display, data->xwindow,
+                      window->windowed.w, window->windowed.h);
 
-    /* Wait to be unmapped. */
-    X11_XIfEvent(display, &ev, &isUnmapNotify, (XPointer)&fswindow);
-    X11_XDestroyWindow(display, fswindow);
+    X11_DrainMapEvents(display, &data->xwindow);
 }
-
 
 void
 X11_SetWindowFullscreen(_THIS, SDL_Window * window, SDL_VideoDisplay * _display, SDL_bool fullscreen)

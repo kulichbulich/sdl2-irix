@@ -44,7 +44,8 @@ typedef struct
 {
     SDL_Window *window;
     Window xwindow;
-    Window fswindow;  /* used if we can't have the WM handle fullscreen. */
+    Window fswindow;  /* set if we can't have the WM handle fullscreen; holds
+                         xwindow itself, there is no longer a cover window. */
     Visual *visual;
     Colormap colormap;
     /* Last SDL_Palette::version pushed into `colormap` by
