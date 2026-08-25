@@ -42,6 +42,39 @@
 /* #define XRANDR_DISABLED_BY_DEFAULT */
 
 
+/*
+ * Match a visual of this depth and class, but only accept it if SDL can
+ * actually name its pixel format.
+ *
+ * The class preference order below is written deepest-colour-first, which is
+ * right at 15 bpp and up but wrong at 8: an X server may well export an 8-bit
+ * *TrueColor* visual alongside the 8-bit PseudoColor one, and TrueColor being
+ * tried first meant it won. SDL has exactly one 8-bit packed format, RGB332, so
+ * unless that visual's channel masks happen to be 0xE0/0x1C/0x03,
+ * X11_GetPixelFormatFromVisualInfo returns SDL_PIXELFORMAT_UNKNOWN -- while the
+ * PseudoColor visual standing right next to it would have mapped cleanly to
+ * SDL_PIXELFORMAT_INDEX8 and given a full 256-entry palette besides.
+ *
+ * Nothing downstream re-examines the choice, so the bad visual propagated all
+ * the way to X11_CreateWindowFramebuffer, which failed with "Unknown window
+ * pixel format" -- surfacing to the application as SDL_CreateRenderer's generic
+ * "Couldn't find matching render driver". Observed on IRIX 6.5 / SGI Newport
+ * with an 8-bit desktop: visual 0x25, TrueColor, depth 8.
+ *
+ * Checking here rather than reordering the classes keeps the intent general: any
+ * visual SDL cannot represent is skipped, whatever the depth or class.
+ */
+static SDL_bool
+match_usable_visual(Display * display, int screen, int depth, int class,
+                    XVisualInfo * vinfo)
+{
+    if (!X11_XMatchVisualInfo(display, screen, depth, class, vinfo)) {
+        return SDL_FALSE;
+    }
+    return X11_GetPixelFormatFromVisualInfo(display, vinfo) !=
+           SDL_PIXELFORMAT_UNKNOWN;
+}
+
 static int
 get_visualinfo(Display * display, int screen, XVisualInfo * vinfo)
 {
@@ -64,6 +97,23 @@ get_visualinfo(Display * display, int screen, XVisualInfo * vinfo)
     }
 
     depth = DefaultDepth(display, screen);
+
+    /* First pass: only visuals whose pixel format SDL can actually name. */
+    if ((X11_UseDirectColorVisuals() &&
+         match_usable_visual(display, screen, depth, DirectColor, vinfo)) ||
+        match_usable_visual(display, screen, depth, TrueColor, vinfo) ||
+        match_usable_visual(display, screen, depth, PseudoColor, vinfo) ||
+        match_usable_visual(display, screen, depth, StaticColor, vinfo)) {
+        return 0;
+    }
+
+    /* Second pass: upstream's unchecked matching. Reaching here means no visual
+       at this depth maps to a known pixel format, so whatever we return will
+       fail later -- but failing later, the way it always did, beats failing
+       here: returning -1 makes X11_InitModes drop the screen entirely and the
+       application gets "No available displays", which is both a worse outcome
+       and a far more confusing one than the original error. A filter must never
+       leave things worse than no filter at all. */
     if ((X11_UseDirectColorVisuals() &&
          X11_XMatchVisualInfo(display, screen, depth, DirectColor, vinfo)) ||
         X11_XMatchVisualInfo(display, screen, depth, TrueColor, vinfo) ||
