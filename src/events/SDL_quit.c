@@ -35,6 +35,31 @@
 #define HAVE_SIGNAL_SUPPORT 1
 #endif
 
+/* IRIX 6.5 declares signal() and struct sigaction::sa_handler with an
+   unprototyped, K&R-style handler type rather than POSIX's void (*)(int).
+   <sys/signal.h> builds both from __sigargs, which expands to nothing under
+   _SGIAPI -- the default, since the compiler predefines _SGI_SOURCE:
+
+       #define __sigargs                                    (empty)
+       #define __sigret_t  void
+       extern __sigret_t (*signal(int, __sigret_t (*)(__sigargs)))(__sigargs);
+       __sigret_t (*sa_handler1)(__sigargs);
+
+   so both want void (*)() where SDL passes void (*)(int). That is a hard
+   compile error, not a warning. The MIPS ABI passes the int argument in a
+   register regardless of how the callee was declared, so the handler is
+   invoked correctly either way and a cast at the call site is the standard,
+   minimal fix used by portable software on IRIX -- no header or feature-test
+   macro surgery needed.
+
+   Deliberately NOT applied unconditionally: on every other platform the
+   POSIX prototype is correct and casting would hide a real mismatch. */
+#ifdef __sgi
+#define SDL_SIGHANDLER(fn) ((void (*)(void))(fn))
+#else
+#define SDL_SIGHANDLER(fn) (fn)
+#endif
+
 #ifdef HAVE_SIGNAL_SUPPORT
 static SDL_bool disable_signals = SDL_FALSE;
 static SDL_bool send_quit_pending = SDL_FALSE;
@@ -51,7 +76,7 @@ static void
 SDL_HandleSIG(int sig)
 {
     /* Reset the signal handler */
-    signal(sig, SDL_HandleSIG);
+    signal(sig, SDL_SIGHANDLER(SDL_HandleSIG));
 
     /* Send a quit event next time the event loop pumps. */
     /* We can't send it in signal handler; malloc() might be interrupted! */
@@ -84,11 +109,11 @@ SDL_EventSignal_Init(const int sig)
 #else
     if ( action.sa_handler == SIG_DFL ) {
 #endif
-        action.sa_handler = SDL_HandleSIG;
+        action.sa_handler = SDL_SIGHANDLER(SDL_HandleSIG);
         sigaction(sig, &action, NULL);
     }
 #elif HAVE_SIGNAL_H
-    void (*ohandler) (int) = signal(sig, SDL_HandleSIG);
+    void (*ohandler) (int) = signal(sig, SDL_SIGHANDLER(SDL_HandleSIG));
     if (ohandler != SIG_DFL) {
         signal(sig, ohandler);
     }
