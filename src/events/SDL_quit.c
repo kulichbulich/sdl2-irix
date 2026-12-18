@@ -37,25 +37,30 @@
 
 /* IRIX 6.5 declares signal() and struct sigaction::sa_handler with an
    unprototyped, K&R-style handler type rather than POSIX's void (*)(int).
-   <sys/signal.h> builds both from __sigargs, which expands to nothing under
-   _SGIAPI -- the default, since the compiler predefines _SGI_SOURCE:
+   <sys/signal.h> builds sa_handler and SIG_DFL from __sigargs, which expands
+   to nothing under _SGIAPI -- the default, since the compiler predefines
+   _SGI_SOURCE -- and <internal/signal_core.h> spells signal()'s the same way:
 
        #define __sigargs                                    (empty)
-       #define __sigret_t  void
-       extern __sigret_t (*signal(int, __sigret_t (*)(__sigargs)))(__sigargs);
+       typedef __sigret_t (*SIG_PF)(__sigargs);             SIG_DFL's type
        __sigret_t (*sa_handler1)(__sigargs);
+       extern void (*signal(int, void (*)( )))( );
 
-   so both want void (*)() where SDL passes void (*)(int). That is a hard
-   compile error, not a warning. The MIPS ABI passes the int argument in a
-   register regardless of how the callee was declared, so the handler is
-   invoked correctly either way and a cast at the call site is the standard,
-   minimal fix used by portable software on IRIX -- no header or feature-test
-   macro surgery needed.
+   Up to C17, void (*)() accepts SDL's void (*)(int) as it is. C23 reads the
+   empty list as (void), and GCC 15 defaults to C23: the stock headers then
+   want void (*)(void), and since GCC 14 passing a void (*)(int) there is a
+   hard error, not a warning. Headers fixed for C23 (the SGI_Toolchain
+   sysroot) declare void (*)(int) instead, so a cast to any one spelled-out
+   type breaks the other headers. Cast to the type of SIG_DFL, which is the
+   handler type of whichever headers are in use. The MIPS ABI passes the int
+   argument in a register however the callee was declared, so the handler
+   receives its signal number either way.
 
-   Deliberately NOT applied unconditionally: on every other platform the
-   POSIX prototype is correct and casting would hide a real mismatch. */
-#ifdef __sgi
-#define SDL_SIGHANDLER(fn) ((void (*)(void))(fn))
+   GCC only, for __typeof__; MIPSpro predates C23 and needs no cast.
+   Deliberately NOT applied elsewhere: on every other platform the POSIX
+   prototype is correct and casting would hide a real mismatch. */
+#if defined(__sgi) && defined(__GNUC__)
+#define SDL_SIGHANDLER(fn) ((__typeof__(SIG_DFL))(fn))
 #else
 #define SDL_SIGHANDLER(fn) (fn)
 #endif
@@ -105,7 +110,7 @@ SDL_EventSignal_Init(const int sig)
 
     sigaction(sig, NULL, &action);
 #ifdef HAVE_SA_SIGACTION
-    if ( action.sa_handler == SIG_DFL && (void (*)(int))action.sa_sigaction == SIG_DFL ) {
+    if ( action.sa_handler == SIG_DFL && SDL_SIGHANDLER((void (*)(int))action.sa_sigaction) == SIG_DFL ) {
 #else
     if ( action.sa_handler == SIG_DFL ) {
 #endif
@@ -126,7 +131,7 @@ SDL_EventSignal_Quit(const int sig)
 #ifdef HAVE_SIGACTION
     struct sigaction action;
     sigaction(sig, NULL, &action);
-    if ( action.sa_handler == SDL_HandleSIG ) {
+    if ( action.sa_handler == SDL_SIGHANDLER(SDL_HandleSIG) ) {
         action.sa_handler = SIG_DFL;
         sigaction(sig, &action, NULL);
     }
