@@ -112,19 +112,33 @@ DMEDIA_OpenDevice(_THIS, void *handle, const char *devname, int iscapture)
 	if (this->hidden == NULL) {
 		return SDL_OutOfMemory();
 	}
+	/* If anything below fails, SDL calls DMEDIA_CloseDevice(), which closes
+	   audio_port and frees mixbuf unless they are NULL. */
+	SDL_zerop(this->hidden);
+
 #ifdef OLD_IRIX_AUDIO
 	{
 		long audio_param[2];
 		audio_param[0] = AL_OUTPUT_RATE;
 		audio_param[1] = this->spec.freq;
-		valid = (alsetparams(AL_DEFAULT_DEVICE, audio_param, 2) < 0);
+		if (alsetparams(AL_DEFAULT_DEVICE, audio_param, 2) < 0) {
+			return SDL_SetError("Couldn't set the audio output rate");
+		}
 	}
 #else
 	{
 		ALpv audio_param;
 		audio_param.param = AL_RATE;
-		audio_param.value.i = this->spec.freq;
-		valid = (alSetParams(AL_DEFAULT_OUTPUT, &audio_param, 1) < 0);
+		/* AL_RATE is 32.32 fixed point; setting .i alone leaves the
+		   fraction uninitialized. */
+		audio_param.value.ll = alIntToFixed(this->spec.freq);
+		/* This is where a machine without audio hardware (an O2 without its
+		   AV card) fails. It has to be an error: going on with no port open
+		   crashes the audio thread in alWriteFrames(). */
+		if (alSetParams(AL_DEFAULT_OUTPUT, &audio_param, 1) < 0) {
+			return SDL_SetError("Couldn't set the audio output rate: %s",
+			                    alGetErrorString(oserror()));
+		}
 	}
 #endif
 
@@ -181,6 +195,12 @@ DMEDIA_OpenDevice(_THIS, void *handle, const char *devname, int iscapture)
 				}
 
 				alFreeConfig(audio_config);
+			}
+
+			/* Without this a port that cannot be opened is retried forever
+			   in the same format. */
+			if (!valid) {
+				test_format = SDL_NextAudioFormat();
 			}
 		}
 	}
