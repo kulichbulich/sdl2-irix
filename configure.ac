@@ -1636,7 +1636,11 @@ AS_HELP_STRING([--enable-x11-shared], [dynamically load X11 support [[default=ma
                     xvidmode_lib='/opt/X11/lib/libXxf86vm.1.dylib'
                     ;;
                 *-*-irix*) # IRIX 6.5 requires that we use /usr/lib32
-                    x11_lib='libX11.so'
+                    # libX11.so.1, not libX11.so: every IRIX library that uses Xlib
+                    # (libXext, libGL, libgl) names libX11.so.1 in DT_NEEDED, and
+                    # rld treats the other name as another library, so the process
+                    # ends up with two Xlibs that do not share state.
+                    x11_lib='libX11.so.1'
                     x11ext_lib='libXext.so'
 # FIXME: IRIX
 #		    xinerama_lib='libXext.so'
