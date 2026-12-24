@@ -130,6 +130,14 @@ get_visualinfo(Display * display, int screen, XVisualInfo * vinfo)
 
     depth = DefaultDepth(display, screen);
 
+    /* At 8 bpp a palette beats a packed format: 256 colours out of 16.7M
+       against the fixed 256 of RGB332. SGI's O2 (CRM) offers both visuals on an
+       8-bit desktop, and there RGB332 is one that SDL can name. */
+    if (depth == 8 &&
+        match_usable_visual(display, screen, depth, PseudoColor, vinfo)) {
+        return 0;
+    }
+
     /* First pass: only visuals whose pixel format SDL can actually name. */
     if ((X11_UseDirectColorVisuals() &&
          match_usable_visual(display, screen, depth, DirectColor, vinfo)) ||
