@@ -875,6 +875,7 @@ enable_video_x11_xrandr
 enable_video_x11_scrnsaver
 enable_video_x11_sgi_scrnsaver
 enable_video_x11_xshape
+enable_video_x11_sgivc
 enable_video_x11_vm
 enable_video_vivante
 enable_video_cocoa
@@ -1656,6 +1657,9 @@ Optional Features:
                           enable X11 sgi screensaver extension [[default=yes]]
   --enable-video-x11-xshape
                           enable X11 XShape support [[default=yes]]
+  --enable-video-x11-sgivc
+                          use the SGI video control extension for display modes
+                          [default=yes]
   --enable-video-x11-vm   use X11 VM extension for fullscreen [[default=yes]]
   --enable-video-vivante  use Vivante EGL video driver [[default=yes]]
   --enable-video-cocoa    use Cocoa video driver [[default=yes]]
@@ -23614,6 +23618,7 @@ fi
                     # ends up with two Xlibs that do not share state.
                     x11_lib='libX11.so.1'
                     x11ext_lib='libXext.so'
+                    xsgivc_lib='libXsgivc.so'
 # FIXME: IRIX
 #		    xinerama_lib='libXext.so'
 		    xrender_lib='libXrender.so'
@@ -24410,6 +24415,39 @@ fi
 printf "%s\n" "#define SDL_VIDEO_DRIVER_X11_XSHAPE 1" >>confdefs.h
 
                     SUMMARY_video_x11="${SUMMARY_video_x11} xshape"
+                fi
+            fi
+            # Check whether --enable-video-x11-sgivc was given.
+if test ${enable_video_x11_sgivc+y}
+then :
+  enableval=$enable_video_x11_sgivc;
+else case e in #(
+  e) enable_video_x11_sgivc=yes ;;
+esac
+fi
+
+            if test x$enable_video_x11_sgivc = xyes && \
+               test x$enable_x11_shared = xyes && test x$xsgivc_lib != x; then
+                ac_fn_c_check_header_compile "$LINENO" "X11/extensions/XSGIvc.h" "ac_cv_header_X11_extensions_XSGIvc_h" "#include <X11/Xlib.h>
+
+"
+if test "x$ac_cv_header_X11_extensions_XSGIvc_h" = xyes
+then :
+  have_xsgivc_h_hdr=yes
+else case e in #(
+  e) have_xsgivc_h_hdr=no ;;
+esac
+fi
+
+                if test x$have_xsgivc_h_hdr = xyes; then
+                    echo "-- dynamic libXsgivc -> $xsgivc_lib"
+
+printf "%s\n" "#define SDL_VIDEO_DRIVER_X11_DYNAMIC_SGIVC \"$xsgivc_lib\"" >>confdefs.h
+
+
+printf "%s\n" "#define SDL_VIDEO_DRIVER_X11_SGIVC 1" >>confdefs.h
+
+                    SUMMARY_video_x11="${SUMMARY_video_x11} sgivc"
                 fi
             fi
             # Check whether --enable-video-x11-vm was given.

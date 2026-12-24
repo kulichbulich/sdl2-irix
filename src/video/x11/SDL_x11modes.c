@@ -666,6 +666,183 @@ SetXVidModeModeInfo(const XF86VidModeModeInfo *info, SDL_DisplayMode *mode)
 }
 #endif /* SDL_VIDEO_DRIVER_X11_XVIDMODE */
 
+#if SDL_VIDEO_DRIVER_X11_SGIVC
+/*
+ * Display modes on IRIX, through the SGI-VIDEO-CONTROL extension (what xsetmon
+ * uses). IRIX has neither XRandR nor XVidMode, so without this the desktop is
+ * the only mode SDL knows and its refresh rate is reported as 0.
+ *
+ * The idea of driving XSGIvc from SDL's X11 backend, and the choice of calls,
+ * come from technomancer's SDL2-irix branch (github.com/techomancer/SDL,
+ * commit 6972ad003, zlib licence like the rest of SDL); this is a separate
+ * implementation for the older mode code in this tree.
+ *
+ * Loading a format changes the video timing only. The X screen keeps its size,
+ * so a smaller format shows a part of it, and that is where a fullscreen window
+ * has to be.
+ */
+static int sgivc_xerror;
+
+static int
+X11_SGIvcCatchError(Display *display, XErrorEvent *e)
+{
+    sgivc_xerror = e->error_code;
+    return 0;
+}
+
+static SDL_bool
+CheckSGIvc(Display *display)
+{
+    int major = 0, minor = 0;
+
+    /* 0 turns this off; "all" also offers formats the server cannot vouch for,
+       see X11_AddSGIvcModes(). */
+    if (!SDL_GetHintBoolean("SDL_VIDEO_X11_SGIVC", SDL_TRUE)) {
+        return SDL_FALSE;
+    }
+    if (!SDL_X11_HAVE_SGIVC || !X11_XSGIvcQueryVersion(display, &major, &minor)) {
+        return SDL_FALSE;
+    }
+    /* Loading a format by name arrived with protocol 1.1 */
+    return (major > 1 || (major == 1 && minor >= 1)) ? SDL_TRUE : SDL_FALSE;
+}
+
+/* Find the channel driving this screen, and what it is showing now. */
+static void
+X11_InitSGIvc(Display *display, SDL_DisplayData *data, SDL_DisplayMode *mode)
+{
+    SDL_DisplayModeData *modedata = (SDL_DisplayModeData *) mode->driverdata;
+    XSGIvcScreenInfo screeninfo;
+    int channel;
+
+    SDL_zero(screeninfo);
+    if (!X11_XSGIvcQueryVideoScreenInfo(display, data->screen, &screeninfo)) {
+        return;
+    }
+
+    for (channel = 0; channel < screeninfo.numChannels && !data->use_sgivc; ++channel) {
+        XSGIvcChannelInfo *info = NULL;
+
+        if (!X11_XSGIvcQueryChannelInfo(display, data->screen, channel, &info) || !info) {
+            continue;
+        }
+        if (info->active && info->vfinfo.name[0]) {
+            data->use_sgivc = SDL_TRUE;
+            data->sgivc_channel = channel;
+            data->sgivc_newport = (SDL_strcasecmp(screeninfo.graphicsType, "ng1") == 0) ? SDL_TRUE : SDL_FALSE;
+            SDL_strlcpy(data->sgivc_original, info->vfinfo.name, sizeof(data->sgivc_original));
+            SDL_strlcpy(data->sgivc_current, info->vfinfo.name, sizeof(data->sgivc_current));
+            SDL_strlcpy(modedata->sgivc_format, info->vfinfo.name, sizeof(modedata->sgivc_format));
+            mode->refresh_rate = (int) (info->vfinfo.verticalRetraceRate + 0.5f);
+        }
+        X11_XFree(info);
+    }
+}
+
+static void
+X11_AddSGIvcModes(Display *display, SDL_VideoDisplay *sdl_display)
+{
+    SDL_DisplayData *data = (SDL_DisplayData *) sdl_display->driverdata;
+    const char *hint = SDL_GetHint("SDL_VIDEO_X11_SGIVC");
+    const Bool match_monitor = (hint && SDL_strcasecmp(hint, "all") == 0) ? False : True;
+    XSGIvcVideoFormatInfo pattern, *formats;
+    int i, count = 0;
+
+    /* querymask 0 is every format, matchMonitor those this monitor can show. A
+       server that does not know its monitor answers that with nothing at all,
+       and guessing is not SDL's call to make: "all" lets the user make it. */
+    SDL_zero(pattern);
+    formats = X11_XSGIvcListVideoFormats(display, data->screen, data->sgivc_channel,
+                                         &pattern, 0, match_monitor, 1000, &count);
+    if (!formats) {
+        return;
+    }
+
+    for (i = 0; i < count; ++i) {
+        const XSGIvcVideoFormatInfo *f = &formats[i];
+        SDL_DisplayModeData *modedata;
+        SDL_DisplayMode mode;
+
+        /* No stereo, no interlace, nothing reaching past the X screen. The rate
+           is what gives interlace away: Newport's NTSC and PAL formats claim a
+           single field, but at 30 and 25 Hz. */
+        if (f->formatFlags != 0 || f->fieldCount > 1 || f->verticalRetraceRate < 45.0f ||
+            f->width > DisplayWidth(display, data->screen) ||
+            f->height > DisplayHeight(display, data->screen)) {
+            continue;
+        }
+
+        modedata = (SDL_DisplayModeData *) SDL_calloc(1, sizeof(SDL_DisplayModeData));
+        if (!modedata) {
+            break;
+        }
+        SDL_strlcpy(modedata->sgivc_format, f->name, sizeof(modedata->sgivc_format));
+
+        SDL_zero(mode);
+        mode.format = sdl_display->desktop_mode.format;
+        mode.w = f->width;
+        mode.h = f->height;
+        mode.refresh_rate = (int) (f->verticalRetraceRate + 0.5f);
+        mode.driverdata = modedata;
+        if (!SDL_AddDisplayMode(sdl_display, &mode)) {
+            SDL_free(modedata);
+        }
+    }
+    X11_XSGIvcFreeVideoFormatInfo(formats);
+}
+
+static int
+X11_LoadSGIvcFormat(Display *display, SDL_DisplayData *data, const char *name)
+{
+    int (*handler) (Display *, XErrorEvent *);
+    XSGIvcChannelInfo *info = NULL;
+    Status status;
+
+    if (SDL_strcmp(name, data->sgivc_current) == 0) {
+        return 0;
+    }
+
+    /* Xlib's default handler would exit() and leave the monitor in whatever
+       state the failed request left it in. */
+    X11_XSync(display, False);
+    sgivc_xerror = 0;
+    handler = X11_XSetErrorHandler(X11_SGIvcCatchError);
+    status = X11_XSGIvcLoadVideoFormatByName(display, data->screen, data->sgivc_channel, name);
+    X11_XSync(display, False);
+    X11_XSetErrorHandler(handler);
+
+    if (!status || sgivc_xerror) {
+        return SDL_SetError("XSGIvc could not load video format '%s'", name);
+    }
+    SDL_strlcpy(data->sgivc_current, name, sizeof(data->sgivc_current));
+
+    /* Which part of the X screen is visible now? A fullscreen window has to go
+       there, and the top left corner is not always it.
+
+       Newport shows the *last* lines of its frame buffer: for a 768-line format
+       on a 1024-line screen the X server sets the TOPSCAN register to 255, so
+       scanout starts at line 256. It does not say so -- the channel's source
+       rectangle stays 0,0 1280x1024 -- hence the special case. Elsewhere,
+       believe the rectangle if it describes the new format, else assume 0,0. */
+    data->x = data->y = 0;
+    if (X11_XSGIvcQueryChannelInfo(display, data->screen, data->sgivc_channel, &info) && info) {
+        const int w = info->vfinfo.width, h = info->vfinfo.height;
+
+        if (data->sgivc_newport) {
+            data->y = SDL_max(DisplayHeight(display, data->screen) - h, 0);
+        } else if ((int) info->source.width == w && (int) info->source.height == h) {
+            data->x = (int) info->source.x;
+            data->y = (int) info->source.y;
+        }
+        SDL_Log("x11: video format '%s' %dx%d, source %d,%d %dx%d -> fullscreen at %d,%d",
+                name, w, h, (int) info->source.x, (int) info->source.y,
+                (int) info->source.width, (int) info->source.height, data->x, data->y);
+        X11_XFree(info);
+    }
+    return 0;
+}
+#endif /* SDL_VIDEO_DRIVER_X11_SGIVC */
+
 int
 X11_InitModes(_THIS)
 {
@@ -682,6 +859,9 @@ X11_InitModes(_THIS)
 #if SDL_VIDEO_DRIVER_X11_XVIDMODE
     int vm_major, vm_minor;
     int use_vidmode = 0;
+#endif
+#if SDL_VIDEO_DRIVER_X11_SGIVC
+    SDL_bool use_sgivc;
 #endif
 
 /* XRandR is the One True Modern Way to do this on X11. If it's enabled and
@@ -741,6 +921,10 @@ X11_InitModes(_THIS)
         use_vidmode = vm_major * 100 + vm_minor;
     }
 #endif /* SDL_VIDEO_DRIVER_X11_XVIDMODE */
+
+#if SDL_VIDEO_DRIVER_X11_SGIVC
+    use_sgivc = CheckSGIvc(data->display);
+#endif
 
     for (snum = 0; snum < screencount; ++snum) {
         XVisualInfo vinfo;
@@ -892,6 +1076,12 @@ X11_InitModes(_THIS)
             XF86VidModeGetModeInfo(data->display, displaydata->vidmode_screen, &modedata->vm_mode);
         }
 #endif /* SDL_VIDEO_DRIVER_X11_XVIDMODE */
+
+#if SDL_VIDEO_DRIVER_X11_SGIVC
+        if (use_sgivc) {
+            X11_InitSGIvc(data->display, displaydata, &mode);
+        }
+#endif
 
         SDL_zero(display);
         if (*display_name) {
@@ -1053,6 +1243,12 @@ X11_GetDisplayModes(_THIS, SDL_VideoDisplay * sdl_display)
         if (!SDL_AddDisplayMode(sdl_display, &mode)) {
             SDL_free(modedata);
         }
+
+#if SDL_VIDEO_DRIVER_X11_SGIVC
+        if (data->use_sgivc) {
+            X11_AddSGIvcModes(display, sdl_display);
+        }
+#endif
     }
 }
 
@@ -1111,12 +1307,33 @@ X11_SetDisplayMode(_THIS, SDL_VideoDisplay * sdl_display, SDL_DisplayMode * mode
     }
 #endif /* SDL_VIDEO_DRIVER_X11_XVIDMODE */
 
+#if SDL_VIDEO_DRIVER_X11_SGIVC
+    if (data->use_sgivc) {
+        return X11_LoadSGIvcFormat(display, data, modedata->sgivc_format);
+    }
+#endif
+
     return 0;
 }
 
 void
 X11_QuitModes(_THIS)
 {
+#if SDL_VIDEO_DRIVER_X11_SGIVC
+    /* Destroying the last fullscreen window has already restored the desktop
+       mode. If that failed, this is the last chance: unlike with XRandR, the
+       format would otherwise outlive the program. */
+    SDL_VideoData *viddata = (SDL_VideoData *) _this->driverdata;
+    int i;
+
+    for (i = 0; i < _this->num_displays; ++i) {
+        SDL_DisplayData *data = (SDL_DisplayData *) _this->displays[i].driverdata;
+
+        if (data && data->use_sgivc) {
+            X11_LoadSGIvcFormat(viddata->display, data, data->sgivc_original);
+        }
+    }
+#endif
 }
 
 int

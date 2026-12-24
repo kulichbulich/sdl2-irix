@@ -330,6 +330,18 @@ SDL_X11_SYM(Bool,XF86VidModeSwitchToMode,(Display *a,int b,XF86VidModeModeInfo *
 SDL_X11_SYM(Bool,XF86VidModeLockModeSwitch,(Display *a,int b,int c),(a,b,c),return)
 #endif
 
+/* SGI video control: display modes on IRIX. A module of its own, so that a
+   missing libXsgivc.so disables this and nothing else. */
+#if SDL_VIDEO_DRIVER_X11_SGIVC
+SDL_X11_MODULE(SGIVC)
+SDL_X11_SYM(Status,XSGIvcQueryVersion,(Display *a,int *b,int *c),(a,b,c),return)
+SDL_X11_SYM(Status,XSGIvcQueryVideoScreenInfo,(Display *a,int b,XSGIvcScreenInfo *c),(a,b,c),return)
+SDL_X11_SYM(Status,XSGIvcQueryChannelInfo,(Display *a,int b,int c,XSGIvcChannelInfo **d),(a,b,c,d),return)
+SDL_X11_SYM(XSGIvcVideoFormatInfo*,XSGIvcListVideoFormats,(Display *a,int b,int c,const XSGIvcVideoFormatInfo *d,unsigned long e,Bool f,int g,int *h),(a,b,c,d,e,f,g,h),return)
+SDL_X11_SYM(Status,XSGIvcLoadVideoFormatByName,(Display *a,int b,int c,const char *d),(a,b,c,d),return)
+SDL_X11_SYM(void,XSGIvcFreeVideoFormatInfo,(XSGIvcVideoFormatInfo *a),(a),)
+#endif
+
 #undef SDL_X11_MODULE
 #undef SDL_X11_SYM
 

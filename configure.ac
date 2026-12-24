@@ -1642,6 +1642,7 @@ AS_HELP_STRING([--enable-x11-shared], [dynamically load X11 support [[default=ma
                     # ends up with two Xlibs that do not share state.
                     x11_lib='libX11.so.1'
                     x11ext_lib='libXext.so'
+                    xsgivc_lib='libXsgivc.so'
 # FIXME: IRIX
 #		    xinerama_lib='libXext.so'
 		    xrender_lib='libXrender.so'
@@ -1955,6 +1956,23 @@ AS_HELP_STRING([--enable-video-x11-xshape], [enable X11 XShape support [[default
                 if test x$have_shape_h_hdr = xyes; then
                     AC_DEFINE(SDL_VIDEO_DRIVER_X11_XSHAPE, 1, [ ])
                     SUMMARY_video_x11="${SUMMARY_video_x11} xshape"
+                fi
+            fi
+            AC_ARG_ENABLE(video-x11-sgivc,
+AS_HELP_STRING([--enable-video-x11-sgivc], [use the SGI video control extension for display modes [[default=yes]]]),
+                            , enable_video_x11_sgivc=yes)
+            if test x$enable_video_x11_sgivc = xyes && \
+               test x$enable_x11_shared = xyes && test x$xsgivc_lib != x; then
+                AC_CHECK_HEADER(X11/extensions/XSGIvc.h,
+                                have_xsgivc_h_hdr=yes,
+                                have_xsgivc_h_hdr=no,
+                                [#include <X11/Xlib.h>
+                                ])
+                if test x$have_xsgivc_h_hdr = xyes; then
+                    echo "-- dynamic libXsgivc -> $xsgivc_lib"
+                    AC_DEFINE_UNQUOTED(SDL_VIDEO_DRIVER_X11_DYNAMIC_SGIVC, "$xsgivc_lib", [ ])
+                    AC_DEFINE(SDL_VIDEO_DRIVER_X11_SGIVC, 1, [ ])
+                    SUMMARY_video_x11="${SUMMARY_video_x11} sgivc"
                 fi
             fi
             AC_ARG_ENABLE(video-x11-vm,

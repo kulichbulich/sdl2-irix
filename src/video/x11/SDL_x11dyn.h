@@ -74,6 +74,9 @@
 #if SDL_VIDEO_DRIVER_X11_XVIDMODE
 #include <X11/extensions/xf86vmode.h>
 #endif
+#if SDL_VIDEO_DRIVER_X11_SGIVC
+#include <X11/extensions/XSGIvc.h>
+#endif
 
 #ifdef __cplusplus
 extern "C"

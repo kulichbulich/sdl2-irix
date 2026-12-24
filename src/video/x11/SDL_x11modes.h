@@ -53,6 +53,14 @@ typedef struct SDL_DisplayData
     int vidmode_screen;
 #endif
 
+#if SDL_VIDEO_DRIVER_X11_SGIVC
+    SDL_bool use_sgivc;
+    int sgivc_channel;
+    SDL_bool sgivc_newport;
+    char sgivc_original[XSGIVC_FORMATNAME_MAX]; /* loaded when SDL started */
+    char sgivc_current[XSGIVC_FORMATNAME_MAX];
+#endif
+
 } SDL_DisplayData;
 
 
@@ -66,6 +74,10 @@ typedef struct SDL_DisplayModeData
 
 #if SDL_VIDEO_DRIVER_X11_XVIDMODE
     XF86VidModeModeInfo vm_mode;
+#endif
+
+#if SDL_VIDEO_DRIVER_X11_SGIVC
+    char sgivc_format[XSGIVC_FORMATNAME_MAX];
 #endif
 
 } SDL_DisplayModeData;
